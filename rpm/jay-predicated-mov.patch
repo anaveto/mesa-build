@@ -1,0 +1,31 @@
+From 122d8ed75d7632181eab23c891d501be2aba7937 Mon Sep 17 00:00:00 2001
+From: Caio Oliveira <caio.oliveira@intel.com>
+Date: Thu, 12 Nov 2026 06:50:58 -0800
+Subject: [PATCH] jay: Don't fold predicated MOVs into their producers
+
+Retargeting the producer drops the MOV's predicate and default value.
+Leave predicated MOVs alone during backward copy propagation.
+
+Generated-by: LLM
+Reviewed-by: Alyssa Rosenzweig <alyssa.rosenzweig@intel.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46294>
+---
+ src/intel/compiler/jay/jay_opt_propagate.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/intel/compiler/jay/jay_opt_propagate.c b/src/intel/compiler/jay/jay_opt_propagate.c
+index 060e45a3..d97fa1cc 100644
+--- a/src/intel/compiler/jay/jay_opt_propagate.c
++++ b/src/intel/compiler/jay/jay_opt_propagate.c
+@@ -367,7 +367,7 @@ propagate_backwards(jay_function *f)
+              (flag ? JAY_TYPE_U1 : canonicalize_for_bit_compare(I->type)) &&
+           I->op != JAY_OPCODE_PHI_DST &&
+           jay_is_null(I->cond_flag) &&
+-          !I->predication &&
++          !I->predication && !use->predication &&
+           use->op == JAY_OPCODE_MOV &&
+           use->dst.file != J_ADDRESS &&
+           jay_num_values(use->dst) == jay_num_values(use->src[0]) &&
+-- 
+2.56.1
+

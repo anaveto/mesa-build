@@ -48,3 +48,40 @@ jobs:
       with:
         name: mesa-intel
         path: mesa-intel.tgz
+
+  rpm:
+    if: ${{ startsWith(github.ref, 'refs/heads/ci/mesa-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, i386]
+    container:
+      image: registry.fedoraproject.org/fedora:45
+      options: --privileged
+    steps:
+    - uses: actions/checkout@v4
+    - name: Tools
+      run: |
+        dnf -y install mock rpm-build rpmdevtools
+        useradd -G mock builder
+    - name: Sources
+      run: |
+        mkdir -p sources
+        cp rpm/mesa.spec rpm/*.patch rpm/*.txt sources/
+        spectool -g -C sources rpm/mesa.spec
+        chown -R builder sources
+    - name: Build
+      run: |
+        mkdir -p results && chown builder results
+        su builder -c "mock -r fedora-45-${{ matrix.arch }} --isolation=simple --resultdir=results --spec sources/mesa.spec --sources sources --buildsrpm"
+        su builder -c "mock -r fedora-45-${{ matrix.arch }} --isolation=simple --resultdir=results --rebuild results/mesa-*.src.rpm"
+    - name: Keep the Vulkan drivers
+      run: |
+        mkdir keep && cp results/mesa-vulkan-drivers-2*.rpm results/build.log keep/
+        (cd keep && sha256sum *.rpm | tee SHA256SUMS)
+    - uses: actions/upload-artifact@v4
+      with:
+        name: mesa-vulkan-${{ matrix.arch }}
+        path: keep
