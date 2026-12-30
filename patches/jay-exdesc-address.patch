@@ -1,9 +1,13 @@
 --- a/src/intel/compiler/jay/jay_lower_pre_ra.c
 +++ b/src/intel/compiler/jay/jay_lower_pre_ra.c
-@@ -279,6 +279,9 @@ lower_send_desc_address_registers(jay_builder *b, jay_inst *I)
+@@ -258,6 +258,13 @@
        b->cursor = jay_before_inst(I);
-       jay_def tmp = jay_alloc_def(b, J_ADDRESS, 32, 1);
+       jay_def tmp = jay_alloc_def(b, J_ADDRESS, 1);
  
++      /* The address file is not register allocated, so keep the extended
++       * descriptor apart from the descriptor (a0.0) and the spill address
++       * (a0.2).
++       */
 +      if (i == 1)
 +         tmp.reg = 4;
 +
