@@ -1,0 +1,168 @@
+From bdb8176f11e71e90e9042a1fbefd72ab95ba9c9d Mon Sep 17 00:00:00 2001
+From: Caio Oliveira <caio.oliveira@intel.com>
+Date: Mon, 21 Dec 2026 12:01:41 -0800
+Subject: [PATCH 1/2] intel/gen: Skip the GRF row boundary check for indirect
+ sources
+
+For an indirect source, subnr selects an a0 subregister instead of a
+byte offset into a GRF.
+
+Fixes: b35a6008e209 ("intel/gen: Add validation")
+Assisted-by: LLM
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47670>
+---
+ src/intel/compiler/gen/gen_validate.cpp      | 6 +++---
+ src/intel/compiler/gen/gen_validate_test.cpp | 2 ++
+ 2 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/src/intel/compiler/gen/gen_validate.cpp b/src/intel/compiler/gen/gen_validate.cpp
+index baf8a1542fb9..6da7a546c268 100644
+--- a/src/intel/compiler/gen/gen_validate.cpp
++++ b/src/intel/compiler/gen/gen_validate.cpp
+@@ -1179,7 +1179,6 @@ private:
+             continue;
+ 
+          const unsigned element_size = gen_type_size_bytes(inst->src[i].type);
+-         const unsigned subreg = inst->src[i].subnr;
+          const unsigned vstride = inst->src[i].region.vstride;
+          const unsigned width = inst->src[i].region.width;
+          const unsigned hstride = inst->src[i].region.hstride;
+@@ -1209,8 +1208,9 @@ private:
+             }
+          }
+ 
+-         if (inst->src[i].file == GEN_GRF) {
+-            unsigned rowbase = subreg;
++         /* For indirect sources, subnr selects an address register. */
++         if (inst->src[i].file == GEN_GRF && !inst->src[i].indirect) {
++            unsigned rowbase = inst->src[i].subnr;
+ 
+             for (unsigned y = 0; y < inst->exec_size / MAX2(width, 1u); y++) {
+                bool spans_grfs = false;
+diff --git a/src/intel/compiler/gen/gen_validate_test.cpp b/src/intel/compiler/gen/gen_validate_test.cpp
+index 585548902398..01cc6eb06887 100644
+--- a/src/intel/compiler/gen/gen_validate_test.cpp
++++ b/src/intel/compiler/gen/gen_validate_test.cpp
+@@ -383,6 +383,8 @@ static const struct {
+    { "add (8) r0:d r1.10<4;4,2>:d r2:d", SAME_ERROR, { .ge = 200 } },
+    { "add (8) r0:d r1:d r2.10<4;4,2>:d", SAME_ERROR, { .ge = 200 } },
+ 
++   { "mov (16) r0:ud r[a0.6]<1;1,0>:ud", VALID },
++
+ 
+    { "add (8) r0<2>.:d r1<4;4,1>.x:d r2<4;4,1>.x:d {Align16}",
+      "In Align16 mode, destination horizontal stride must be 1.", { .eq = 90 }
+-- 
+GitLab
+
+
+From 1d3d8dd23bfdd565d4d3c1273d465aaf9b58f7f1 Mon Sep 17 00:00:00 2001
+From: Caio Oliveira <caio.oliveira@intel.com>
+Date: Sun, 20 Dec 2026 10:37:01 -0800
+Subject: [PATCH 2/2] jay: Use different a0 subregisters for SEND desc and
+ ex_desc
+
+Both indirect desc and indirect ex_desc were left at a0.0, so SEND
+instructions using both would overwrite desc producing bad results.
+
+Reserve different subregisters for uses that could potentially conflict.
+VxH (including MOVI) still uses a0.0..a0.15, but it won't appear in the
+middle of a SEND and its descriptors.
+
+Closes: https://gitlab.freedesktop.org/mesa/mesa/-/issues/17280
+Assisted-by: LLM
+Reviewed-by: Alyssa Rosenzweig <alyssa@rosenz.ca>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47670>
+---
+ src/intel/compiler/jay/jay_ir.h                |  8 ++++++++
+ src/intel/compiler/jay/jay_lower_spill.c       |  2 +-
+ src/intel/compiler/jay/jay_register_allocate.c | 13 +++++++++++++
+ src/intel/compiler/jay/jay_simd_width.c        |  5 +++--
+ 4 files changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/src/intel/compiler/jay/jay_ir.h b/src/intel/compiler/jay/jay_ir.h
+index 77e600b0be63..321853c12871 100644
+--- a/src/intel/compiler/jay/jay_ir.h
++++ b/src/intel/compiler/jay/jay_ir.h
+@@ -94,6 +94,14 @@ jay_normalize_uflag(enum jay_file x)
+ #define JAY_NUM_UGPR                 (1024)
+ #define JAY_REG_BITS                 (16)
+ 
++/* Reserved subregisters of a0 (in 16-bit register units). */
++enum jay_address_subreg {
++   JAY_ADDR_SEND_DESC = 0,
++   JAY_ADDR_SEND_EX_DESC = 2,
++   JAY_ADDR_SPILL = 4,
++   JAY_ADDR_SHUFFLE_1X1 = 6,
++};
++
+ /*
+  * Represents the size of a single Jay index.
+  */
+diff --git a/src/intel/compiler/jay/jay_lower_spill.c b/src/intel/compiler/jay/jay_lower_spill.c
+index abe5e1f0b845..be10368cf1f8 100644
+--- a/src/intel/compiler/jay/jay_lower_spill.c
++++ b/src/intel/compiler/jay/jay_lower_spill.c
+@@ -12,7 +12,7 @@
+ #include "jay_private.h"
+ 
+ /* We reserve an address register for spilling by ABI */
+-#define ADDRESS_REG jay_bare_reg(J_ADDRESS, 32, 2)
++#define ADDRESS_REG jay_bare_reg(J_ADDRESS, 32, JAY_ADDR_SPILL)
+ 
+ /* We use 32-bit spill slots per lane */
+ #define SPILL_STRIDE (4)
+diff --git a/src/intel/compiler/jay/jay_register_allocate.c b/src/intel/compiler/jay/jay_register_allocate.c
+index 1f89eb5a2dbc..e1e45462cbec 100644
+--- a/src/intel/compiler/jay/jay_register_allocate.c
++++ b/src/intel/compiler/jay/jay_register_allocate.c
+@@ -1602,6 +1602,17 @@ jay_register_allocate_function(jay_function *f)
+          }
+       }
+ 
++      if (I->op == JAY_OPCODE_SEND) {
++         if (I->src[0].file == J_ADDRESS) {
++            /* DESC is already at a0.0, so just check it is right. */
++            assert(I->src[0].reg == JAY_ADDR_SEND_DESC);
++         }
++         if (I->src[1].file == J_ADDRESS) {
++            def[jay_base_index(I->src[1])]->dst.reg = JAY_ADDR_SEND_EX_DESC;
++            I->src[1].reg = JAY_ADDR_SEND_EX_DESC;
++         }
++      }
++
+       bool is_sendg = I->op == JAY_OPCODE_SEND && !jay_is_null(I->src[2]);
+ 
+       for (unsigned s_start = 0, s_end = 1; s_start < I->num_srcs;
+@@ -1742,6 +1753,8 @@ jay_register_allocate(jay_shader *s)
+       s->num_regs[file] *= factor;
+    }
+ 
++   s->num_regs[J_ADDRESS] *= 2;
++
+    /* Lower to 16-bit just before RA. This could be improved in the future. */
+    jay_lower_to_16b(s);
+ 
+diff --git a/src/intel/compiler/jay/jay_simd_width.c b/src/intel/compiler/jay/jay_simd_width.c
+index db707a8df083..65086af4029f 100644
+--- a/src/intel/compiler/jay/jay_simd_width.c
++++ b/src/intel/compiler/jay/jay_simd_width.c
+@@ -210,12 +210,13 @@ pass(jay_function *func)
+          I->op = JAY_OPCODE_MUL_32_PART;
+       } else if (I->op == JAY_OPCODE_SHUFFLE) {
+          /* Use a dedicated address register for 1x1 indirects to avoid
+-          * interfering with a0.0 and a0.2 users. This affects UGPR spilling.
++          * interfering with other existing users (see jay_address_subreg).
++          * This affects UGPR spilling.
+           */
+          bool VxH = !jay_is_uniform(I->src[1]);
+          bool use_movi = movi_promotable(func->shader, I);
+          unsigned nr = VxH ? jay_simd_width_physical(func->shader, I) : 1;
+-         unsigned addr = VxH ? 0 : 4;
++         unsigned addr = VxH ? 0 : JAY_ADDR_SHUFFLE_1X1;
+ 
+          jay_def a0 = jay_bare_regs(J_ADDRESS, 16, addr, nr);
+          assert(jay_num_regs(I->src[1]) == 1);
+-- 
+GitLab
+
