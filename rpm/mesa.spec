@@ -125,7 +125,7 @@ Patch31:        https://raw.githubusercontent.com/OpenGamingCollective/mesa/refs
 Patch32:        https://raw.githubusercontent.com/OpenGamingCollective/mesa/refs/tags/%{ver}/vram-overcommit.patch
 # The Claw 8 EX: two mends of the jay shader compiler that Mesa 26.3 lacks
 Patch100:       jay-exdesc-address.patch
-Patch101:       jay-predicated-mov.patch
+Patch101:       jay-null-eot.patch
 
 BuildRequires:  meson >= 1.4.0
 BuildRequires:  gcc
