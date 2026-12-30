@@ -1,0 +1,12 @@
+--- a/src/intel/compiler/jay/jay_lower_pre_ra.c
++++ b/src/intel/compiler/jay/jay_lower_pre_ra.c
+@@ -279,6 +279,9 @@ lower_send_desc_address_registers(jay_builder *b, jay_inst *I)
+       b->cursor = jay_before_inst(I);
+       jay_def tmp = jay_alloc_def(b, J_ADDRESS, 32, 1);
+ 
++      if (i == 1)
++         tmp.reg = 4;
++
+       if (i == 0 || !jay_send_bindless(I)) {
+          jay_PACK_MLEN(b, tmp, I->src[i], jay_null());
+       } else {
